@@ -1,0 +1,82 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.144'
+}
+group = 'com.suwako.creategluelatethannever'
+version = mod_version
+base { archivesName = "CreateGlueLateThanNever-${minecraft_version}" }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+repositories {
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = 'https://cdn.modrinth.com/data'
+                patternLayout { artifact '[organisation]/versions/[revision]/[artifact].[ext]' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup 'LNytGWDc'; includeGroup 'dCKRaeBC'; includeGroup 'SKI34J7B' }
+    }
+}
+// The NeoForge CDN is also useful on networks where the primary Maven host is unreachable.
+if (providers.gradleProperty('useNeoForgeCdn').isPresent()) {
+    repositories.all { repo ->
+        if (repo.hasProperty('url') && repo.url.toString().startsWith('https://maven.neoforged.net/releases')) repo.url = 'https://neoforged.forgecdn.net/releases'
+    }
+}
+sourceSets { projectionCheck }
+configurations {
+    createDistribution
+    implementation.extendsFrom createDistribution
+    projection
+    compileOnly.extendsFrom projection
+    testCompileOnly.extendsFrom compileOnly
+    projectionCheckImplementation.extendsFrom implementation, projection
+    projectionCheckCompileOnly.extendsFrom compileOnly
+}
+dependencies {
+    createDistribution 'LNytGWDc:create-1.21.1-6.0.10:UjX6dr61'
+    projection 'dCKRaeBC:forgematica-0.4.3+mc1.21.1:PFUOWUDF'
+    projection 'SKI34J7B:mafglib-0.4.3+mc1.21.1:CgDQ0u0Q'
+    projectionCheckImplementation sourceSets.main.output
+}
+// Compile against the same libraries as the official distribution. FML loads them at runtime.
+def unpackCreate = tasks.register('unpackCreate', Sync) {
+    from({ zipTree(configurations.createDistribution.singleFile) }) { include 'META-INF/jarjar/*.jar' }
+    into layout.buildDirectory.dir('createLibs')
+}
+dependencies {
+    compileOnly files(fileTree(layout.buildDirectory.dir('createLibs')) { include '**/*.jar' }).builtBy(unpackCreate)
+}
+neoForge {
+    version = project.neo_version
+    addModdingDependenciesTo sourceSets.test
+    addModdingDependenciesTo sourceSets.projectionCheck
+    runs {
+        client { client() }
+        server { server(); programArgument '--nogui' }
+        projectionCheck {
+            data()
+            sourceSet = sourceSets.projectionCheck
+            programArguments.addAll('--mod', 'creategluelatethannever', '--all', '--output', 'projection-check')
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.test
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'minecraft'
+        }
+    }
+    mods {
+        creategluelatethannever {
+            sourceSet sourceSets.main
+            if (gradle.startParameter.taskNames.any { it.endsWith('runGameTestServer') }) sourceSet sourceSets.test
+            if (gradle.startParameter.taskNames.any { it.endsWith('runProjectionCheck') }) sourceSet sourceSets.projectionCheck
+        }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('test') { failOnNoDiscoveredTests = false }
+processResources {
+    inputs.property 'mod_version', mod_version
+    filesMatching('META-INF/neoforge.mods.toml') { expand(mod_version: mod_version) }
+}

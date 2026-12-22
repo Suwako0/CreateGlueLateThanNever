@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "com.suwako.creategluelatethannever.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "StructureTemplateMixin",
+    "SchematicAndQuillMixin",
+    "ContraptionMixin",
+    "BearingMixin",
+    "SmartBlockEntityMixin"
+  ],
+  "client": ["LitematicaMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
