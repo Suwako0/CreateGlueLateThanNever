@@ -30,7 +30,7 @@ public abstract class StructureTemplateMixin {
                               CallbackInfo ci) {
         if (size.getX() < 1 || size.getY() < 1 || size.getZ() < 1 || palettes.isEmpty()) return;
         Snapshot snapshot = new Snapshot(level, start, start.offset(size).offset(-1, -1, -1));
-        List<StructureBlockInfo> list = palettes.getFirst().blocks();
+        List<StructureBlockInfo> list = palettes.get(0).blocks();
         list.replaceAll(block -> {
             if (block.nbt() == null) return block;
             var state = snapshot.prepare(start.offset(block.pos()), block.state(), block.nbt());

@@ -5,7 +5,6 @@ import java.util.Set;
 import com.simibubi.create.content.contraptions.Contraption;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import com.suwako.creategluelatethannever.GlueAccess;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.phys.AABB;
@@ -33,7 +32,7 @@ public abstract class ContraptionMixin implements GlueAccess {
     // Create normally sends the moving blocks but omits the glue from spawn data.
     // Both the quill and multiplayer projection saves read the client-side copy.
     @Inject(method = "writeNBT", at = @At("RETURN"))
-    private void gltn$syncGlue(HolderLookup.Provider registries, boolean spawn,
+    private void gltn$syncGlue(boolean spawn,
                                CallbackInfoReturnable<CompoundTag> result) {
         if (!spawn || superglue.isEmpty()) return;
         ListTag boxes = new ListTag();

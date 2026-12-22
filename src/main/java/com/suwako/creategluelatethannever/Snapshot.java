@@ -100,7 +100,7 @@ public final class Snapshot {
         if (storage == null) return;
         var items = NonNullList.withSize(storage.getSlots(), ItemStack.EMPTY);
         for (int i = 0; i < items.size(); i++) items.set(i, storage.getStackInSlot(i).copy());
-        ContainerHelper.saveAllItems(tag, items, level.registryAccess());
+        ContainerHelper.saveAllItems(tag, items);
     }
 
     // Independent of iteration order, horizontal rotation, and mirror. Include

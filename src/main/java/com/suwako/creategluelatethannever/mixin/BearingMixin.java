@@ -7,7 +7,6 @@ import com.suwako.creategluelatethannever.BearingRestore;
 import com.suwako.creategluelatethannever.GlueAccess;
 import com.suwako.creategluelatethannever.Snapshot;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.*;
@@ -27,7 +26,7 @@ public abstract class BearingMixin implements BearingRestore {
     @Unique private int gltn$age;
 
     @Inject(method = "read", at = @At("RETURN"))
-    private void gltn$read(CompoundTag tag, HolderLookup.Provider registries, boolean packet, CallbackInfo ci) {
+    private void gltn$read(CompoundTag tag, boolean packet, CallbackInfo ci) {
         if (packet) return;
         CompoundTag plan = tag.getCompound(Snapshot.RESTART);
         gltn$count = running ? 0 : plan.getInt("Count");
@@ -49,7 +48,7 @@ public abstract class BearingMixin implements BearingRestore {
     }
 
     @Inject(method = "write", at = @At("TAIL"))
-    private void gltn$write(CompoundTag tag, HolderLookup.Provider registries, boolean packet, CallbackInfo ci) {
+    private void gltn$write(CompoundTag tag, boolean packet, CallbackInfo ci) {
         if (!packet) gltn$writePlan(tag);
     }
 

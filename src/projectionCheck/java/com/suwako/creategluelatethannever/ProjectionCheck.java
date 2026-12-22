@@ -3,22 +3,21 @@ package com.suwako.creategluelatethannever;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.litematica.selection.Box;
-import fi.dy.masa.malilib.util.nbt.NbtUtils;
+import fi.dy.masa.malilib.util.NBTUtils;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import java.nio.file.Path;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.data.event.GatherDataEvent;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod.EventBusSubscriber;
+import net.minecraftforge.data.event.GatherDataEvent;
 
-@EventBusSubscriber(modid = "creategluelatethannever", value = Dist.CLIENT)
+@EventBusSubscriber(modid = "creategluelatethannever", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public class ProjectionCheck {
     @SubscribeEvent
     public static void check(GatherDataEvent event) throws Exception {
@@ -34,7 +33,7 @@ public class ProjectionCheck {
         var plan = new CompoundTag();
         plan.putInt("Count", 9);
         tile.put(Snapshot.RESTART, plan);
-        NbtUtils.writeBlockPosToTag(BlockPos.ZERO, tile);
+        NBTUtils.writeBlockPosToTag(BlockPos.ZERO, tile);
         file.getSubRegionContainer("test").set(0, 0, 0, AllBlocks.WINDMILL_BEARING.getDefaultState());
         file.getBlockEntityMapForRegion("test").put(BlockPos.ZERO, tile);
         var glue = new CompoundTag();
@@ -42,16 +41,17 @@ public class ProjectionCheck {
         glue.putBoolean(Snapshot.GLUE, true);
         var relative = new Vec3(-1, -2, -1.5);
         SuperGlueEntity.writeBoundingBox(glue, new AABB(-1, 0, -.5, 1, 1, .5));
-        NbtUtils.writeEntityPositionToTag(relative, glue);
+        NBTUtils.writeEntityPositionToTag(relative, glue);
         file.getEntityListForRegion("test").add(new LitematicaSchematic.EntityInfo(relative, glue));
         var path = Path.of("projection-check", "roundtrip.litematic");
         java.nio.file.Files.createDirectories(path.getParent());
-        NbtIo.writeCompressed(file.writeToNBT(), path);
+        if (!file.writeToFile(path.getParent().toFile(), "roundtrip", true))
+            throw new AssertionError("Could not save projection");
         // The full GUI loader needs a running Minecraft client for its config directory.
-        var region = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap()).getCompound("Regions").getCompound("test");
+        var region = NbtIo.readCompressed(path.toFile()).getCompound("Regions").getCompound("test");
         var savedGlue = region.getList("Entities", CompoundTag.TAG_COMPOUND).getCompound(0);
         var savedTile = region.getList("TileEntities", CompoundTag.TAG_COMPOUND).getCompound(0);
-        if (!relative.equals(NbtUtils.readEntityPositionFromTag(savedGlue)) || !savedGlue.getBoolean(Snapshot.GLUE)
+        if (!relative.equals(NBTUtils.readEntityPositionFromTag(savedGlue)) || !savedGlue.getBoolean(Snapshot.GLUE)
                 || !plan.equals(savedTile.getCompound(Snapshot.RESTART)))
             throw new AssertionError("Projection lost bearing or glue");
         System.out.println("Verified Forgematica save hooks and compressed .litematic data");

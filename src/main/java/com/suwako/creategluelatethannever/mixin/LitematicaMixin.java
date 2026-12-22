@@ -7,8 +7,9 @@ import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic.EntityInfo;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic.SchematicSaveInfo;
 import fi.dy.masa.litematica.selection.Box;
+import fi.dy.masa.litematica.util.PositionUtils;
 import fi.dy.masa.malilib.util.IntBoundingBox;
-import fi.dy.masa.malilib.util.nbt.NbtUtils;
+import fi.dy.masa.malilib.util.NBTUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -42,7 +43,7 @@ public abstract class LitematicaMixin {
         var container = file.getSubRegionContainer(box.getName());
         var tiles = file.getBlockEntityMapForRegion(box.getName());
         if (container == null || tiles == null) return;
-        BlockPos min = BlockPos.min(box.getPos1(), box.getPos2());
+        BlockPos min = PositionUtils.getMinCorner(box.getPos1(), box.getPos2());
         Snapshot snapshot = chunk == null ? new Snapshot(level, box.getPos1(), box.getPos2())
                 : new Snapshot(level, box.getPos1(), box.getPos2(), AABB.of(chunk.toVanillaBox()));
         // Block coordinates use the minimum, entities use the first selected corner.
@@ -61,7 +62,7 @@ public abstract class LitematicaMixin {
             if (container.get(x, y, z).isAir()) totalBlocksReadFromWorld++;
             container.set(x, y, z, snapshot.prepare(part.pos(), part.state(), part.nbt()));
             if (part.nbt() != null) {
-                NbtUtils.writeBlockPosToTag(rel, part.nbt());
+                NBTUtils.writeBlockPosToTag(rel, part.nbt());
                 tiles.put(rel, part.nbt());
             }
         }
@@ -74,7 +75,7 @@ public abstract class LitematicaMixin {
         list.removeIf(e -> !e.nbt.getBoolean(Snapshot.GLUE) && Snapshot.replacedEntity(e.nbt));
         for (var glue : snapshot.entities(box.getPos1())) {
             if (chunk != null && !chunk.containsPos(glue.blockPos.offset(box.getPos1()))) continue;
-            NbtUtils.writeEntityPositionToTag(glue.pos, glue.nbt);
+            NBTUtils.writeEntityPositionToTag(glue.pos, glue.nbt);
             list.add(new EntityInfo(glue.pos, glue.nbt));
         }
     }

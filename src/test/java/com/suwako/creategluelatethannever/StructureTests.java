@@ -26,8 +26,8 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
-import net.neoforged.neoforge.gametest.GameTestHolder;
-import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 @GameTestHolder("creategluelatethannever")
 @PrefixGameTestTemplate(false)
@@ -108,7 +108,7 @@ public class StructureTests {
                 for (BlockPos rel : preview.getAllPositions()) {
                     BlockPos dest = target.offset(rel);
                     var state = preview.getBlockState(dest);
-                    var data = BlockHelper.prepareBlockEntityData(level, state, preview.getBlockEntity(dest));
+                    var data = BlockHelper.prepareBlockEntityData(state, preview.getBlockEntity(dest));
                     BlockHelper.placeSchematicBlock(level, state, dest, null, data);
                 }
                 h.runAfterDelay(6, () -> {
@@ -127,11 +127,14 @@ public class StructureTests {
                     h.assertTrue(AllBlocks.SAIL.has(level.getBlockState(low.east(4))), "partial sail discarded");
                 } else {
                     h.assertTrue(copy.isRunning() && copy.getGeneratedSpeed() != 0 && shaft.getSpeed() != 0,
-                            "complete copy did not power its output " + copy.saveWithFullMetadata(level.registryAccess())
+                            "complete copy did not power its output " + copy.saveWithFullMetadata()
                             + " shaft=" + shaft.getSpeed() + " glue=" + SuperGlueEntity.isGlued(level, low.east(4), Direction.EAST, null));
                     var moving = copy.getMovedContraption().getContraption();
                     h.assertTrue(moving.getBlocks().size() == 9 && ((GlueAccess) moving).gltn$glue().size() == 1,
                             "missing or duplicate moving parts or glue");
+                    var synced = moving.writeNBT(true).getList("Superglue", CompoundTag.TAG_COMPOUND);
+                    h.assertTrue(synced.size() == 1 && SuperGlueEntity.readBoundingBox(synced.getCompound(0))
+                            .equals(((GlueAccess) moving).gltn$glue().get(0)), "client spawn data lost moving glue");
                 }
                 h.succeed();
             });

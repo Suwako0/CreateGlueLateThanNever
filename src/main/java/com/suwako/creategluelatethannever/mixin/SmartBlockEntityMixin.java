@@ -7,7 +7,6 @@ import com.simibubi.create.content.kinetics.press.PressingBehaviour;
 import com.simibubi.create.content.processing.basin.BasinOperatingBlockEntity;
 import com.suwako.creategluelatethannever.BearingRestore;
 import com.suwako.creategluelatethannever.Snapshot;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -21,9 +20,9 @@ public abstract class SmartBlockEntityMixin {
     @Unique private int gltn$remaining;
     @Unique private int gltn$mode;
 
-    @Inject(method = "loadAdditional", at = @At("RETURN"))
-    private void gltn$loadCycle(CompoundTag tag, HolderLookup.Provider registries, CallbackInfo ci) {
-        if (!((Object) this instanceof BasinOperatingBlockEntity machine)) return;
+    @Inject(method = "read", at = @At("RETURN"))
+    private void gltn$loadCycle(CompoundTag tag, boolean packet, CallbackInfo ci) {
+        if (packet || !((Object) this instanceof BasinOperatingBlockEntity machine)) return;
         gltn$cycle = tag.getInt(Snapshot.CYCLE);
         gltn$remaining = gltn$cycle > 0 ? 20 : 0;
         gltn$mode = tag.getInt("Mode");
@@ -50,7 +49,7 @@ public abstract class SmartBlockEntityMixin {
 
     // Only copy our numeric fields through Create's safe NBT filter.
     @Inject(method = "writeSafe", at = @At("RETURN"))
-    private void gltn$transfer(CompoundTag tag, HolderLookup.Provider registries, CallbackInfo ci) {
+    private void gltn$transfer(CompoundTag tag, CallbackInfo ci) {
         if (this instanceof BearingRestore bearing) bearing.gltn$writePlan(tag);
     }
 }

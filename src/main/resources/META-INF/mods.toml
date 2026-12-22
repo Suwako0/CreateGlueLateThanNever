@@ -1,5 +1,5 @@
 modLoader="javafml"
-loaderVersion="[4,)"
+loaderVersion="[47,)"
 license="All Rights Reserved"
 
 [[mods]]
@@ -9,24 +9,21 @@ displayName="机械动力：胶迟但到 (CreateGlueLateThanNever)"
 authors="Suwako"
 description="在结构、蓝图和投影中保留机械动力的强力胶和装配关系，放置后重新验证动力。"
 
-[[mixins]]
-config="creategluelatethannever.mixins.json"
-
 [[dependencies.creategluelatethannever]]
-modId="neoforge"
-type="required"
-versionRange="[21.1.248,)"
+modId="forge"
+mandatory=true
+versionRange="[47.3.0,48)"
 side="BOTH"
 
 [[dependencies.creategluelatethannever]]
 modId="minecraft"
-type="required"
-versionRange="[1.21.1,1.21.2)"
+mandatory=true
+versionRange="[1.20.1]"
 side="BOTH"
 
 [[dependencies.creategluelatethannever]]
 modId="create"
-type="required"
-versionRange="[6.0.10,6.1)"
+mandatory=true
+versionRange="[6.0.8,6.1)"
 ordering="AFTER"
 side="BOTH"
