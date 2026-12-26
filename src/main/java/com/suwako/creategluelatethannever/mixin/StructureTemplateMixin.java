@@ -41,19 +41,19 @@ public abstract class StructureTemplateMixin {
         Snapshot snapshot = new Snapshot(level, start, start.offset(size).offset(-1, -1, -1));
         List<StructureBlockInfo> list = palettes.get(0).blocks();
         list.replaceAll(block -> {
-            if (block.nbt() == null) return block;
-            var state = snapshot.prepare(start.offset(block.pos()), block.state(), block.nbt());
-            return state == block.state() ? block : new StructureBlockInfo(block.pos(), state, block.nbt());
+            if (block.nbt == null) return block;
+            var state = snapshot.prepare(start.offset(block.pos), block.state, block.nbt);
+            return state == block.state ? block : new StructureBlockInfo(block.pos, state, block.nbt);
         });
 
         // Quill omits air entirely. A structure block normally includes it.
         if (!snapshot.movedBlocks().isEmpty()) {
             var cursor = new BlockPos.MutableBlockPos();
-            list.removeIf(block -> snapshot.hasMovedBlock(cursor.setWithOffset(start, block.pos())));
+            list.removeIf(block -> snapshot.hasMovedBlock(cursor.setWithOffset(start, block.pos)));
             for (var block : List.copyOf(snapshot.movedBlocks())) {
-                if (ignore != null && block.state().is(ignore)) continue;
-                var state = snapshot.prepare(block.pos(), block.state(), block.nbt());
-                list.add(new StructureBlockInfo(block.pos().subtract(start), state, block.nbt()));
+                if (ignore != null && block.state.is(ignore)) continue;
+                var state = snapshot.prepare(block.pos, block.state, block.nbt);
+                list.add(new StructureBlockInfo(block.pos.subtract(start), state, block.nbt));
             }
         }
         entityInfoList.addAll(snapshot.entities(start));

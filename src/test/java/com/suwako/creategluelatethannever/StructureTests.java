@@ -9,11 +9,10 @@ import com.simibubi.create.content.kinetics.press.MechanicalPressBlockEntity;
 import com.simibubi.create.content.kinetics.press.PressingBehaviour;
 import com.simibubi.create.content.schematics.SchematicAndQuillItem;
 import com.simibubi.create.content.schematics.SchematicProcessor;
+import com.simibubi.create.content.schematics.SchematicWorld;
 import com.simibubi.create.foundation.utility.BlockHelper;
-import net.createmod.catnip.levelWrappers.SchematicLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -35,6 +34,10 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("creategluelatethannever")
 @PrefixGameTestTemplate(false)
 public class StructureTests {
+    private static void check(GameTestHelper h, boolean condition, String message) {
+        if (!condition) h.fail(message);
+    }
+
     private static StructureTemplate roundTrip(ServerLevel level, BlockPos origin, BlockPos size, boolean quill) {
         StructureTemplate source = new StructureTemplate();
         source.fillFromWorld(level, origin, size, quill, quill ? Blocks.AIR : Blocks.STRUCTURE_VOID);
@@ -42,7 +45,7 @@ public class StructureTests {
         if (quill) SchematicAndQuillItem.clampGlueBoxes(level,
                 SuperGlueEntity.span(origin, origin.offset(size).offset(-1, -1, -1)), tag);
         StructureTemplate result = new StructureTemplate();
-        result.load(level.holderLookup(Registries.BLOCK), tag);
+        result.load(tag);
         return result;
     }
 
@@ -53,8 +56,8 @@ public class StructureTests {
         return start;
     }
 
-    private static SchematicLevel printBlocks(ServerLevel level, BlockPos target, StructureTemplate file) {
-        var preview = new SchematicLevel(target, level);
+    private static SchematicWorld printBlocks(ServerLevel level, BlockPos target, StructureTemplate file) {
+        var preview = new SchematicWorld(target, level);
         var settings = new StructurePlaceSettings().addProcessor(SchematicProcessor.INSTANCE);
         file.placeInWorld(preview, target, target, settings, level.random, 2);
         for (BlockPos rel : preview.getAllPositions()) {
@@ -71,19 +74,19 @@ public class StructureTests {
         var level = h.getLevel();
         var origin = clean(h);
         var file = level.getStructureManager().readStructure(TagParser.parseTag("""
-                {DataVersion:3465, size:[2,1,1], entities:[],
+                {DataVersion:3120, size:[2,1,1], entities:[],
                  palette:[{Name:"minecraft:stone"},{Name:"minecraft:barrel",Properties:{facing:"west"}}],
                  blocks:[{pos:[0,0,0],state:0},{pos:[1,0,0],state:1,
                           nbt:{id:"minecraft:barrel",Items:[{Slot:0b,id:"minecraft:oak_log",Count:7b}]}}]}
                 """));
         var settings = new StructurePlaceSettings().setIgnoreEntities(true).setRotation(Rotation.CLOCKWISE_90);
-        h.assertTrue(file.placeInWorld(level, origin, origin, settings, level.random, 2), "vanilla import failed");
-        h.assertTrue(level.getBlockState(origin).is(Blocks.STONE)
+        check(h, file.placeInWorld(level, origin, origin, settings, level.random, 2), "vanilla import failed");
+        check(h, level.getBlockState(origin).is(Blocks.STONE)
                 && level.getBlockState(origin.south()).is(Blocks.BARREL)
                 && level.getBlockState(origin.south()).getValue(BlockStateProperties.FACING) == Direction.NORTH,
                 "vanilla blocks did not rotate");
         var item = ((Container) level.getBlockEntity(origin.south())).getItem(0);
-        h.assertTrue(item.is(Items.OAK_LOG) && item.getCount() == 7, "vanilla inventory changed");
+        check(h, item.is(Items.OAK_LOG) && item.getCount() == 7, "vanilla inventory changed");
         h.succeed();
     }
 
@@ -91,31 +94,32 @@ public class StructureTests {
     public static void unmarkedCreateImport(GameTestHelper h) {
         var level = h.getLevel();
         var origin = clean(h);
-        // Both fixtures were exported on Create 6.0.8 without GLTN. The quill
+        // Both fixtures were exported on Create 0.5.1.i without GLTN. The quill
         // version also went through SchematicAndQuillItem.clampGlueBoxes.
-        var file = level.getStructureManager().get(new ResourceLocation("creategluelatethannever:unmarked/structure"))
+        var file = level.getStructureManager().get(ResourceLocation.tryBuild("creategluelatethannever", "unmarked/structure"))
                 .orElseThrow();
         var ignored = origin.south(2);
         file.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.random, 2);
         file.placeInWorld(level, ignored, ignored, new StructurePlaceSettings().setIgnoreEntities(true), level.random, 2);
-        h.assertTrue(SuperGlueEntity.isGlued(level, origin, Direction.EAST, null)
+        check(h, SuperGlueEntity.isGlued(level, origin, Direction.EAST, null)
                 && !SuperGlueEntity.isGlued(level, ignored, Direction.EAST, null), "ignored native entity setting");
         var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(ignored);
         var tag = bearing.saveWithFullMetadata();
         // Create itself resets the angle on placement, retaining the rotation direction.
-        h.assertTrue(tag.getInt("ScrollValue") == 1 && tag.getFloat("Angle") == 0 && !tag.contains(Snapshot.RESTART),
+        check(h, tag.getInt("ScrollValue") == 1 && tag.getFloat("Angle") == 0 && !tag.contains(Snapshot.RESTART),
                 "changed native bearing data " + tag);
 
         var target = origin.south(4);
-        var quill = level.getStructureManager().get(new ResourceLocation("creategluelatethannever:unmarked/quill"))
+        var quill = level.getStructureManager().get(ResourceLocation.tryBuild("creategluelatethannever", "unmarked/quill"))
                 .orElseThrow();
         var preview = printBlocks(level, target, quill);
-        h.assertTrue(preview.getEntityList().size() == 1 && preview.getEntityList().get(0) instanceof SuperGlueEntity,
+        var entities = preview.getEntityStream().toList();
+        check(h, entities.size() == 1 && entities.get(0) instanceof SuperGlueEntity,
                 "Create schematic lost or duplicated unmarked glue");
-        preview.getEntityList().forEach(level::addFreshEntity);
+        entities.forEach(level::addFreshEntity);
         h.runAfterDelay(5, () -> {
-            h.assertTrue(SuperGlueEntity.isGlued(level, target, Direction.EAST, null), "missing printed glue");
-            h.assertTrue(level.getBlockEntity(target) instanceof MechanicalBearingBlockEntity copy && !copy.isRunning()
+            check(h, SuperGlueEntity.isGlued(level, target, Direction.EAST, null), "missing printed glue");
+            check(h, level.getBlockEntity(target) instanceof MechanicalBearingBlockEntity copy && !copy.isRunning()
                     && level.getBlockEntity(target.east()) instanceof MechanicalPressBlockEntity press
                     && !press.pressingBehaviour.running, "unmarked machines missing or unexpectedly started");
             h.succeed();
@@ -142,8 +146,8 @@ public class StructureTests {
         var template = new StructureTemplate();
         template.fillFromWorld(level, origin, new BlockPos(2, 3, 1), true, Blocks.STRUCTURE_VOID);
         var entities = template.save(new CompoundTag()).getList("entities", CompoundTag.TAG_COMPOUND);
-        h.assertTrue(glue.saves == 0, "serialized the original glue before replacing it");
-        h.assertTrue(entities.size() == 2 && entities.getCompound(0).getCompound("nbt").getString("id")
+        check(h, glue.saves == 0, "serialized the original glue before replacing it");
+        check(h, entities.size() == 2 && entities.getCompound(0).getCompound("nbt").getString("id")
                 .equals("minecraft:armor_stand") && entities.getCompound(1).getCompound("nbt").getBoolean(Snapshot.GLUE),
                 "expected one ordinary entity and one captured glue box");
         h.succeed();
@@ -159,8 +163,8 @@ public class StructureTests {
         BlockPos target = a.south(3);
         file.placeInWorld(level, target, target, new StructurePlaceSettings().setIgnoreEntities(true)
                 .setRotation(Rotation.CLOCKWISE_90), level.random, 3);
-        h.assertTrue(SuperGlueEntity.isGlued(level, target, Direction.SOUTH, null), "rotated bond missing");
-        h.assertTrue(!SuperGlueEntity.isGlued(level, target, Direction.NORTH, null)
+        check(h, SuperGlueEntity.isGlued(level, target, Direction.SOUTH, null), "rotated bond missing");
+        check(h, !SuperGlueEntity.isGlued(level, target, Direction.NORTH, null)
                 && !SuperGlueEntity.isGlued(level, target.south(), Direction.SOUTH, null), "bond escaped selection");
         h.succeed();
     }
@@ -195,7 +199,7 @@ public class StructureTests {
         level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(low, high)));
         var motor = (MechanicalBearingBlockEntity) level.getBlockEntity(bearing);
         motor.assemble();
-        h.assertTrue(motor.isRunning() && motor.getGeneratedSpeed() != 0, "test windmill did not assemble");
+        check(h, motor.isRunning() && motor.getGeneratedSpeed() != 0, "test windmill did not assemble");
         h.runAfterDelay(4, () -> {
             var file = roundTrip(level, start, new BlockPos(cut ? 2 : 3, 3, 3), quill);
             BlockPos target = start.east(4);
@@ -203,28 +207,28 @@ public class StructureTests {
                 var preview = printBlocks(level, target, file);
                 h.runAfterDelay(6, () -> {
                     var copy = (MechanicalBearingBlockEntity) level.getBlockEntity(bearing.east(4));
-                    h.assertTrue(!copy.isRunning(), "assembled before the glue arrived");
-                    preview.getEntityList().forEach(level::addFreshEntity);
+                    check(h, !copy.isRunning(), "assembled before the glue arrived");
+                    preview.getEntityStream().forEach(level::addFreshEntity);
                 });
             } else file.placeInWorld(level, target, target, new StructurePlaceSettings().setIgnoreEntities(true),
                     level.random, 3);
-            h.assertTrue(motor.isRunning(), "source was modified");
+            check(h, motor.isRunning(), "source was modified");
             h.runAfterDelay(28, () -> {
                 var copy = (MechanicalBearingBlockEntity) level.getBlockEntity(bearing.east(4));
                 var shaft = (KineticBlockEntity) level.getBlockEntity(bearing.east(4).north());
                 if (cut) {
-                    h.assertTrue(!copy.isRunning() && copy.getGeneratedSpeed() == 0 && shaft.getSpeed() == 0,
+                    check(h, !copy.isRunning() && copy.getGeneratedSpeed() == 0 && shaft.getSpeed() == 0,
                             "partial windmill retained power");
-                    h.assertTrue(AllBlocks.SAIL.has(level.getBlockState(low.east(4))), "partial sail discarded");
+                    check(h, AllBlocks.SAIL.has(level.getBlockState(low.east(4))), "partial sail discarded");
                 } else {
-                    h.assertTrue(copy.isRunning() && copy.getGeneratedSpeed() != 0 && shaft.getSpeed() != 0,
+                    check(h, copy.isRunning() && copy.getGeneratedSpeed() != 0 && shaft.getSpeed() != 0,
                             "complete copy did not power its output " + copy.saveWithFullMetadata()
                             + " shaft=" + shaft.getSpeed() + " glue=" + SuperGlueEntity.isGlued(level, low.east(4), Direction.EAST, null));
                     var moving = copy.getMovedContraption().getContraption();
-                    h.assertTrue(moving.getBlocks().size() == 9 && ((GlueAccess) moving).gltn$glue().size() == 1,
+                    check(h, moving.getBlocks().size() == 9 && ((GlueAccess) moving).gltn$glue().size() == 1,
                             "missing or duplicate moving parts or glue");
                     var synced = moving.writeNBT(true).getList("Superglue", CompoundTag.TAG_COMPOUND);
-                    h.assertTrue(synced.size() == 1 && SuperGlueEntity.readBoundingBox(synced.getCompound(0))
+                    check(h, synced.size() == 1 && SuperGlueEntity.readBoundingBox(synced.getCompound(0))
                             .equals(((GlueAccess) moving).gltn$glue().get(0)), "client spawn data lost moving glue");
                 }
                 h.succeed();
@@ -245,9 +249,9 @@ public class StructureTests {
         level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(motor.east(2), motor.east(2).above())));
         h.runAfterDelay(6, () -> {
             var source = (MechanicalBearingBlockEntity) level.getBlockEntity(motor.east());
-            h.assertTrue(source.isRunning(), "source bearing not moving");
-            var storage = source.getMovedContraption().getContraption().getStorage()
-                    .getAllItemStorages().get(BlockPos.ZERO.above());
+            check(h, source.isRunning(), "source bearing not moving");
+            var storage = source.getMovedContraption().getContraption().getSharedInventory();
+            check(h, storage.getSlots() == 27, "missing mounted barrel");
             storage.setStackInSlot(0, new ItemStack(Items.OAK_LOG, 7));
             // Simulate a projection split between the bearing and its moving blocks.
             var first = motor.east();
@@ -256,12 +260,12 @@ public class StructureTests {
             var right = new Snapshot(level, first, last, SuperGlueEntity.span(last.below(), last));
             var tag = source.saveWithFullMetadata();
             left.prepare(first, source.getBlockState(), tag);
-            h.assertTrue(tag.getCompound(Snapshot.RESTART).getInt("Count") == 2
+            check(h, tag.getCompound(Snapshot.RESTART).getInt("Count") == 2
                     && left.movedBlocks().isEmpty() && left.entities(first).isEmpty(),
                     "projection split lost assembly information or duplicated data");
-            var barrelTag = right.movedBlocks().stream().filter(part -> part.pos().equals(last))
-                    .findFirst().orElseThrow().nbt();
-            h.assertTrue(right.movedBlocks().size() == 2 && right.entities(first).size() == 1
+            var barrelTag = right.movedBlocks().stream().filter(part -> part.pos.equals(last))
+                    .findFirst().orElseThrow().nbt;
+            check(h, right.movedBlocks().size() == 2 && right.entities(first).size() == 1
                     && barrelTag.getList("Items", CompoundTag.TAG_COMPOUND).getCompound(0).getInt("Count") == 7,
                     "projection split lost moving blocks, glue or inventory");
             var file = roundTrip(level, motor.east(), new BlockPos(2, 2, 1), false);
@@ -269,14 +273,14 @@ public class StructureTests {
             file.placeInWorld(level, dest, dest, new StructurePlaceSettings().setIgnoreEntities(true), level.random, 3);
             h.runAfterDelay(6, () -> {
                 var copy = (MechanicalBearingBlockEntity) level.getBlockEntity(dest);
-                h.assertTrue(!copy.isRunning() && copy.getSpeed() == 0, "unpowered bearing moved");
-                h.assertTrue(SuperGlueEntity.isGlued(level, dest.east(), Direction.UP, null), "missing bond");
+                check(h, !copy.isRunning() && copy.getSpeed() == 0, "unpowered bearing moved");
+                check(h, SuperGlueEntity.isGlued(level, dest.east(), Direction.UP, null), "missing bond");
                 var barrel = (Container) level.getBlockEntity(dest.east().above());
-                h.assertTrue(barrel.getItem(0).is(Items.OAK_LOG) && barrel.getItem(0).getCount() == 7
+                check(h, barrel.getItem(0).is(Items.OAK_LOG) && barrel.getItem(0).getCount() == 7
                         && storage.getStackInSlot(0).getCount() == 7, "moving inventory missing or source modified");
                 level.setBlockAndUpdate(dest.west(), drive);
                 h.runAfterDelay(8, () -> {
-                    h.assertTrue(copy.isRunning() && copy.getMovedContraption().getContraption().getBlocks().size() == 2,
+                    check(h, copy.isRunning() && copy.getMovedContraption().getContraption().getBlocks().size() == 2,
                             "bearing failed to reconnect");
                     h.succeed();
                 });
@@ -302,7 +306,7 @@ public class StructureTests {
         h.runAfterDelay(5, () -> {
             var loadedMixer = (MechanicalMixerBlockEntity) level.getBlockEntity(dest);
             var loadedPress = (MechanicalPressBlockEntity) level.getBlockEntity(dest.east(2));
-            h.assertTrue(!loadedMixer.running && !loadedPress.pressingBehaviour.running, "processing without power or basin");
+            check(h, !loadedMixer.running && !loadedPress.pressingBehaviour.running, "processing without power or basin");
             h.succeed();
         });
     }
@@ -317,13 +321,13 @@ public class StructureTests {
                 .setValue(BlockStateProperties.AXIS, Direction.Axis.X));
         h.runAfterDelay(5, () -> {
             var shaft = (KineticBlockEntity) level.getBlockEntity(motor.east());
-            h.assertTrue(shaft.getSpeed() != 0, "source shaft not driven");
+            check(h, shaft.getSpeed() != 0, "source shaft not driven");
             var file = roundTrip(level, motor.east(), new BlockPos(1, 1, 1), false);
             BlockPos dest = motor.south(3);
             file.placeInWorld(level, dest, dest, new StructurePlaceSettings(), level.random, 3);
             h.runAfterDelay(5, () -> {
                 var copy = (KineticBlockEntity) level.getBlockEntity(dest);
-                h.assertTrue(!copy.hasNetwork() && !copy.hasSource() && copy.getSpeed() == 0, "phantom power");
+                check(h, !copy.hasNetwork() && !copy.hasSource() && copy.getSpeed() == 0, "phantom power");
                 h.succeed();
             });
         });

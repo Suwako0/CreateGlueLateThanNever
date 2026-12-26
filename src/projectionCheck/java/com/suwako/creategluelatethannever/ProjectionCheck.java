@@ -32,12 +32,12 @@ public class ProjectionCheck {
         Files.createDirectories(DIRECTORY);
         checkLitematic();
         checkBlocks("vanilla.nbt", """
-                {DataVersion:3465, size:[2,1,1], entities:[],
+                {DataVersion:3120, size:[2,1,1], entities:[],
                  palette:[{Name:"minecraft:stone"},{Name:"create:shaft"}],
                  blocks:[{pos:[0,0,0],state:0},{pos:[1,0,0],state:1}]}
                 """);
         checkBlocks("sponge.schem", """
-                {Version:2, DataVersion:3465, Width:2s, Height:1s, Length:1s, Offset:[I;0,0,0],
+                {Version:2, DataVersion:3120, Width:2s, Height:1s, Length:1s, Offset:[I;0,0,0],
                  PaletteMax:3, Palette:{"minecraft:air":0,"minecraft:stone":1,"create:shaft":2},
                  BlockData:[B;1b,2b], BlockEntities:[], Entities:[]}
                 """);
@@ -61,7 +61,7 @@ public class ProjectionCheck {
     }
 
     private static void checkLitematic() throws IOException {
-        // Exported by Forgematica 0.1.13 without GLTN, with a reversed selection.
+        // Exported by Forgematica 0.1.10 without GLTN, with a reversed selection.
         try (var source = ProjectionCheck.class.getResourceAsStream("/unmarked.litematic")) {
             if (source == null) throw new IOException("Missing unmarked.litematic fixture");
             Files.copy(source, DIRECTORY.resolve("unmarked.litematic"), StandardCopyOption.REPLACE_EXISTING);

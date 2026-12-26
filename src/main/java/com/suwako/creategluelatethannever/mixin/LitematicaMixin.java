@@ -78,14 +78,14 @@ public abstract class LitematicaMixin {
             if (prepared != state) container.set(x, y, z, prepared);
         });
         for (var part : List.copyOf(snapshot.movedBlocks())) {
-            if (chunk != null && !chunk.containsPos(part.pos())) continue;
-            BlockPos rel = part.pos().subtract(min);
+            if (chunk != null && !chunk.containsPos(part.pos)) continue;
+            BlockPos rel = part.pos.subtract(min);
             int x = rel.getX(), y = rel.getY(), z = rel.getZ();
             if (container.get(x, y, z).isAir()) totalBlocksReadFromWorld++;
-            container.set(x, y, z, snapshot.prepare(part.pos(), part.state(), part.nbt()));
-            if (part.nbt() != null) {
-                NBTUtils.writeBlockPosToTag(rel, part.nbt());
-                tiles.put(rel, part.nbt());
+            container.set(x, y, z, snapshot.prepare(part.pos, part.state, part.nbt));
+            if (part.nbt != null) {
+                NBTUtils.writeBlockPosToTag(rel, part.nbt);
+                tiles.put(rel, part.nbt);
             }
         }
         var list = entities.computeIfAbsent(box.getName(), name -> new ArrayList<>());

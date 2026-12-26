@@ -35,7 +35,7 @@ minecraft {
     mappings channel: 'official', version: minecraft_version
     runs {
         configureEach {
-            workingDirectory project.file('run/forge-1.20.1')
+            workingDirectory project.file("run/forge-${minecraft_version}")
             property 'forge.logging.console.level', 'info'
             property 'mixin.env.remapRefMap', 'true'
             property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
@@ -61,8 +61,8 @@ mixin {
     config 'creategluelatethannever.mixins.json'
 }
 
-def createJar = 'LNytGWDc:create-1.20.1-6.0.8:8amzvn9x'
-// Use the same remapped Registrate, Ponder and Flywheel jars that Forge loads from Create.
+def createJar = 'LNytGWDc:create-1.19.2-0.5.1.i:tJVykywJ'
+// Use the same Registrate and Flywheel jars that Forge loads from Create.
 def unpackCreate = tasks.register('unpackCreate', Sync) {
     from({ zipTree(configurations.createDistribution.singleFile) }) { include 'META-INF/jarjar/*.jar' }
     into layout.buildDirectory.dir('createLibs')
@@ -73,8 +73,8 @@ dependencies {
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     createDistribution fg.deobf(createJar)
     compileOnly files(fileTree(layout.buildDirectory.dir('createLibs')) { include '**/*.jar' }).builtBy(unpackCreate)
-    projection fg.deobf('dCKRaeBC:Forgematica-0.1.13-mc1.20.1:YncE2C0Y')
-    projection fg.deobf('SKI34J7B:MaFgLib-0.1.14-mc1.20.1:adXONMb5')
+    projection fg.deobf('dCKRaeBC:Forgematica-0.1.10-mc1.19.2:sCQwhTzR')
+    projection fg.deobf('SKI34J7B:MaFgLib-0.1.14-mc1.19.2:p0vTd2va')
     projectionCheckImplementation sourceSets.main.output
 }
 

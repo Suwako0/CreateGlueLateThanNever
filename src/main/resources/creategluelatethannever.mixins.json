@@ -8,6 +8,7 @@
     "StructureTemplateMixin",
     "SchematicAndQuillMixin",
     "ContraptionMixin",
+    "MountedStorageAccessor",
     "BearingMixin",
     "BasinOperatingBlockEntityMixin",
     "SmartBlockEntityMixin"

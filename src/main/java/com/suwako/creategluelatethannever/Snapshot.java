@@ -14,7 +14,6 @@ import com.simibubi.create.content.contraptions.piston.PistonContraption;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.entity.Entity;
@@ -27,6 +26,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureEntityInfo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.registries.ForgeRegistries;
 
 /** One selection in world coordinates. Never disassemble or modify a live contraption. */
 public final class Snapshot {
@@ -75,20 +75,20 @@ public final class Snapshot {
         if (contraption == null) return;
         // Record rotating assemblies at their original mounting angle. Linear machines
         // use the nearest grid position, just like Create when it stops moving.
-        BlockPos anchor = BlockPos.containing(entity.getAnchorVec().add(.5, .5, .5));
+        BlockPos anchor = new BlockPos(entity.getAnchorVec().add(.5, .5, .5));
         boolean complete = true;
         for (StructureBlockInfo part : contraption.getBlocks().values()) {
-            BlockPos pos = anchor.offset(part.pos());
+            BlockPos pos = anchor.offset(part.pos);
             if (!bounds.contains(pos.getX(), pos.getY(), pos.getZ())) {
                 complete = false;
                 continue;
             }
             BlockState existing = level.getBlockState(pos);
             if (contraption instanceof PistonContraption && existing.getBlock() instanceof MechanicalPistonBlock) {
-                if (AllBlocks.PISTON_EXTENSION_POLE.has(part.state())) extended.add(pos);
+                if (AllBlocks.PISTON_EXTENSION_POLE.has(part.state)) extended.add(pos);
                 continue;
             }
-            if (!existing.canBeReplaced() || blocks.containsKey(pos)) {
+            if (!existing.getMaterial().isReplaceable() || blocks.containsKey(pos)) {
                 complete = false;
                 continue;
             }
@@ -98,9 +98,9 @@ public final class Snapshot {
                 blocks.put(pos, null);
                 continue;
             }
-            CompoundTag tag = part.nbt() == null ? null : part.nbt().copy();
+            CompoundTag tag = part.nbt == null ? null : part.nbt.copy();
             if (tag != null && !level.isClientSide) copyStorage(contraption, part, tag);
-            blocks.put(pos, new StructureBlockInfo(pos, part.state(), tag));
+            blocks.put(pos, new StructureBlockInfo(pos, part.state, tag));
         }
         for (AABB box : ((GlueAccess) contraption).gltn$glue()) clip(box.move(anchor));
         if (complete && contraption instanceof BearingContraption bearing)
@@ -110,10 +110,10 @@ public final class Snapshot {
     // A moving chest's original block tag predates any harvest or mining. Read the
     // live mounted slots without unmounting, and only for vanilla container formats.
     private void copyStorage(Contraption contraption, StructureBlockInfo part, CompoundTag tag) {
-        var state = part.state();
+        var state = part.state;
         if (!state.is(Blocks.CHEST) && !state.is(Blocks.TRAPPED_CHEST) && !state.is(Blocks.BARREL)
                 && !state.is(Blocks.DISPENSER) && !state.is(Blocks.DROPPER)) return;
-        var storage = contraption.getStorage().getAllItemStorages().get(part.pos());
+        var storage = ((GlueAccess) contraption).gltn$inventory(part.pos);
         if (storage == null) return;
         var items = NonNullList.withSize(storage.getSlots(), ItemStack.EMPTY);
         for (int i = 0; i < items.size(); i++) items.set(i, storage.getStackInSlot(i).copy());
@@ -127,11 +127,11 @@ public final class Snapshot {
         long total = 0;
         var ids = new IdentityHashMap<Block, Integer>();
         for (var part : contraption.getBlocks().values()) {
-            BlockPos p = part.pos();
+            BlockPos p = part.pos;
             int x = Math.abs(p.getX()), z = Math.abs(p.getZ());
             long key = BlockPos.asLong(Math.min(x, z), p.getY(), Math.max(x, z));
-            key ^= ids.computeIfAbsent(part.state().getBlock(),
-                    block -> BuiltInRegistries.BLOCK.getKey(block).toString().hashCode());
+            key ^= ids.computeIfAbsent(part.state.getBlock(),
+                    block -> Objects.toString(ForgeRegistries.BLOCKS.getKey(block), "minecraft:air").hashCode());
             key = (key ^ (key >>> 30)) * 0xbf58476d1ce4e5b9L;
             key = (key ^ (key >>> 27)) * 0x94d049bb133111ebL;
             total += key ^ (key >>> 31);
@@ -159,7 +159,7 @@ public final class Snapshot {
             tag.remove("UUID");
             tag.remove("Pos");
             tag.putBoolean(GLUE, true);
-            result.add(new StructureEntityInfo(pos, BlockPos.containing(pos), tag));
+            result.add(new StructureEntityInfo(pos, new BlockPos(pos), tag));
         }
         return result;
     }
@@ -227,7 +227,7 @@ public final class Snapshot {
         int length = Math.min(Math.round(offset), level.getHeight());
         for (int step = 1; step <= length; step++) {
             BlockPos target = pos.below(step);
-            if (!bounds.contains(target.getCenter()) || !level.getBlockState(target).canBeReplaced()) break;
+            if (!bounds.contains(Vec3.atCenterOf(target)) || !level.getBlockState(target).getMaterial().isReplaceable()) break;
             BlockState state = (step == length ? AllBlocks.PULLEY_MAGNET : AllBlocks.ROPE).getDefaultState();
             blocks.putIfAbsent(target, new StructureBlockInfo(target, state, null));
         }
