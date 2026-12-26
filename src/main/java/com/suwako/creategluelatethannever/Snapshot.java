@@ -2,6 +2,7 @@ package com.suwako.creategluelatethannever;
 
 import java.util.*;
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllEntityTypes;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
 import com.simibubi.create.content.contraptions.Contraption;
@@ -16,8 +17,10 @@ import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.ContainerHelper;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
@@ -32,31 +35,39 @@ public final class Snapshot {
     public static final String CYCLE = "gltn:cycle";
     private final Level level;
     private final AABB bounds;
+    private final AABB chunk;
     private final Set<AABB> glue = new LinkedHashSet<>();
     private final Map<BlockPos, StructureBlockInfo> blocks = new LinkedHashMap<>();
     private final Map<BlockPos, BearingContraption> bearings = new HashMap<>();
     private final Set<BlockPos> extended = new HashSet<>();
 
     public Snapshot(Level level, BlockPos first, BlockPos last) {
-        this(level, first, last, SuperGlueEntity.span(first, last));
+        this(level, first, last, null);
     }
 
-    public Snapshot(Level level, BlockPos first, BlockPos last, AABB scanArea) {
+    public Snapshot(Level level, BlockPos first, BlockPos last, AABB chunk) {
         this.level = level;
-        bounds = SuperGlueEntity.span(first, last);
+        this.bounds = SuperGlueEntity.span(first, last);
+        this.chunk = chunk;
         // A box can intersect the selection while its entity's owning section is outside.
-        for (SuperGlueEntity entity : level.getEntitiesOfClass(SuperGlueEntity.class, scanArea.inflate(16)))
+        AABB scanArea = (chunk == null ? bounds : chunk).inflate(16);
+        for (SuperGlueEntity entity : level.getEntitiesOfClass(SuperGlueEntity.class, scanArea))
             clip(entity.getBoundingBox());
-        for (AbstractContraptionEntity entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, scanArea.inflate(16))) {
+        for (AbstractContraptionEntity entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, scanArea)) {
             if (entity instanceof ControlledContraptionEntity || entity instanceof GantryContraptionEntity)
                 capture(entity);
         }
+        if (chunk != null) blocks.values().removeIf(Objects::isNull);
     }
 
     private void clip(AABB box) {
         if (!bounds.intersects(box)) return;
         AABB clipped = bounds.intersect(box);
-        if (clipped.getSize() > 1.01) glue.add(clipped);
+        if (clipped.getSize() <= 1.01) return;
+        // Create anchors a glue entity at the bottom centre of its clipped box.
+        if (chunk != null && !chunk.contains((clipped.minX + clipped.maxX) * .5, clipped.minY,
+                (clipped.minZ + clipped.maxZ) * .5)) return;
+        glue.add(clipped);
     }
 
     private void capture(AbstractContraptionEntity entity) {
@@ -68,7 +79,7 @@ public final class Snapshot {
         boolean complete = true;
         for (StructureBlockInfo part : contraption.getBlocks().values()) {
             BlockPos pos = anchor.offset(part.pos());
-            if (!bounds.contains(pos.getCenter())) {
+            if (!bounds.contains(pos.getX(), pos.getY(), pos.getZ())) {
                 complete = false;
                 continue;
             }
@@ -79,6 +90,12 @@ public final class Snapshot {
             }
             if (!existing.canBeReplaced() || blocks.containsKey(pos)) {
                 complete = false;
+                continue;
+            }
+            // Reserve positions for collision checks across the whole selection.
+            // Discard these reservations after scanning all contraptions.
+            if (chunk != null && !chunk.contains(pos.getX(), pos.getY(), pos.getZ())) {
+                blocks.put(pos, null);
                 continue;
             }
             CompoundTag tag = part.nbt() == null ? null : part.nbt().copy();
@@ -108,11 +125,13 @@ public final class Snapshot {
     // size cannot normally stand in for the missing parts.
     public static long shape(Contraption contraption) {
         long total = 0;
+        var ids = new IdentityHashMap<Block, Integer>();
         for (var part : contraption.getBlocks().values()) {
             BlockPos p = part.pos();
             int x = Math.abs(p.getX()), z = Math.abs(p.getZ());
-            long key = new BlockPos(Math.min(x, z), p.getY(), Math.max(x, z)).asLong();
-            key ^= BuiltInRegistries.BLOCK.getKey(part.state().getBlock()).toString().hashCode();
+            long key = BlockPos.asLong(Math.min(x, z), p.getY(), Math.max(x, z));
+            key ^= ids.computeIfAbsent(part.state().getBlock(),
+                    block -> BuiltInRegistries.BLOCK.getKey(block).toString().hashCode());
             key = (key ^ (key >>> 30)) * 0xbf58476d1ce4e5b9L;
             key = (key ^ (key >>> 27)) * 0x94d049bb133111ebL;
             total += key ^ (key >>> 31);
@@ -120,18 +139,21 @@ public final class Snapshot {
         return total;
     }
 
-    public static boolean replacedEntity(CompoundTag tag) {
-        return switch (tag.getString("id")) {
-            case "create:super_glue", "create:stationary_contraption", "create:gantry_contraption" -> true;
-            default -> false;
-        };
+    // Exclude only the exact entity types that we replace, before the normal
+    // writer serializes an entire contraption and its mounted storages.
+    public static boolean keepEntity(Entity entity) {
+        var type = entity.getType();
+        return type != AllEntityTypes.SUPER_GLUE.get() && type != AllEntityTypes.CONTROLLED_CONTRAPTION.get()
+                && type != AllEntityTypes.GANTRY_CONTRAPTION.get();
     }
 
     public List<StructureEntityInfo> entities(BlockPos origin) {
-        List<StructureEntityInfo> result = new ArrayList<>();
+        if (glue.isEmpty()) return List.of();
+        List<StructureEntityInfo> result = new ArrayList<>(glue.size());
+        Vec3 offset = Vec3.atLowerCornerOf(origin);
         for (AABB box : glue) {
             SuperGlueEntity entity = new SuperGlueEntity(level, box);
-            Vec3 pos = entity.position().subtract(Vec3.atLowerCornerOf(origin));
+            Vec3 pos = entity.position().subtract(offset);
             CompoundTag tag = new CompoundTag();
             entity.save(tag);
             tag.remove("UUID");
@@ -144,6 +166,10 @@ public final class Snapshot {
 
     public Collection<StructureBlockInfo> movedBlocks() {
         return blocks.values();
+    }
+
+    public boolean hasMovedBlock(BlockPos pos) {
+        return blocks.containsKey(pos);
     }
 
     // Only touch the copied tag. Keep machine-specific configuration, filters,

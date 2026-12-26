@@ -1,18 +1,20 @@
 package com.suwako.creategluelatethannever;
 
-import fi.dy.masa.litematica.schematic.LitematicaSchematic;
-import fi.dy.masa.litematica.selection.AreaSelection;
-import fi.dy.masa.litematica.selection.Box;
-import fi.dy.masa.malilib.util.nbt.NbtUtils;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
+import fi.dy.masa.litematica.schematic.LitematicaSchematic;
+import fi.dy.masa.litematica.util.FileType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.TagParser;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import java.nio.file.Path;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -20,40 +22,74 @@ import net.neoforged.neoforge.data.event.GatherDataEvent;
 
 @EventBusSubscriber(modid = "creategluelatethannever", value = Dist.CLIENT)
 public class ProjectionCheck {
+    private static final Path DIRECTORY = Path.of("projection-check");
+
     @SubscribeEvent
     public static void check(GatherDataEvent event) throws Exception {
-        AreaSelection area = new AreaSelection();
-        area.addSubRegionBox(new Box(new BlockPos(2, 2, 2), BlockPos.ZERO, "test"), false);
-        var file = LitematicaSchematic.createEmptySchematic(area, "GameTest");
-        if (file.getSubRegionContainer("test") == null) throw new AssertionError("Missing region");
         if (java.util.Arrays.stream(LitematicaSchematic.class.getDeclaredMethods())
                 .noneMatch(method -> method.getName().contains("gltn$region")))
             throw new AssertionError("Forgematica hooks did not apply");
-        var tile = new CompoundTag();
-        tile.putString("id", "create:windmill_bearing");
+        Files.createDirectories(DIRECTORY);
+        checkLitematic();
+        checkBlocks("vanilla.nbt", """
+                {DataVersion:3955, size:[2,1,1], entities:[],
+                 palette:[{Name:"minecraft:stone"},{Name:"create:shaft"}],
+                 blocks:[{pos:[0,0,0],state:0},{pos:[1,0,0],state:1}]}
+                """);
+        checkBlocks("sponge.schem", """
+                {Version:2, DataVersion:3955, Width:2s, Height:1s, Length:1s, Offset:[I;0,0,0],
+                 PaletteMax:3, Palette:{"minecraft:air":0,"minecraft:stone":1,"create:shaft":2},
+                 BlockData:[B;1b,2b], BlockEntities:[], Entities:[]}
+                """);
+        System.out.println("Verified Forgematica imports of .nbt, .schem and marked/unmarked .litematic files");
+    }
+
+    private static LitematicaSchematic load(String name) {
+        var loaded = LitematicaSchematic.createFromFile(DIRECTORY, name, FileType.fromFile(DIRECTORY.resolve(name)));
+        if (loaded == null || loaded.getSubRegionCount() != 1)
+            throw new AssertionError("Failed to import " + name);
+        return loaded;
+    }
+
+    private static void checkBlocks(String name, String snbt) throws Exception {
+        NbtIo.writeCompressed(TagParser.parseTag(snbt), DIRECTORY.resolve(name));
+        var file = load(name);
+        var blocks = file.getSubRegionContainer(file.getAreaPositions().keySet().iterator().next());
+        if (!blocks.get(0, 0, 0).is(Blocks.STONE) || !AllBlocks.SHAFT.has(blocks.get(1, 0, 0)))
+            throw new AssertionError("Projection changed blocks in " + name);
+    }
+
+    private static void checkLitematic() throws IOException {
+        // Exported by Forgematica 0.4.3 without GLTN, with a reversed selection.
+        try (var source = ProjectionCheck.class.getResourceAsStream("/unmarked.litematic")) {
+            if (source == null) throw new IOException("Missing unmarked.litematic fixture");
+            Files.copy(source, DIRECTORY.resolve("unmarked.litematic"), StandardCopyOption.REPLACE_EXISTING);
+        }
+        var file = load("unmarked.litematic");
+        verifyLitematic(file, false);
+
         var plan = new CompoundTag();
         plan.putInt("Count", 9);
-        tile.put(Snapshot.RESTART, plan);
-        NbtUtils.writeBlockPosToTag(BlockPos.ZERO, tile);
-        file.getSubRegionContainer("test").set(0, 0, 0, AllBlocks.WINDMILL_BEARING.getDefaultState());
-        file.getBlockEntityMapForRegion("test").put(BlockPos.ZERO, tile);
-        var glue = new CompoundTag();
-        glue.putString("id", "create:super_glue");
-        glue.putBoolean(Snapshot.GLUE, true);
-        var relative = new Vec3(-1, -2, -1.5);
-        SuperGlueEntity.writeBoundingBox(glue, new AABB(-1, 0, -.5, 1, 1, .5));
-        NbtUtils.writeEntityPositionToTag(relative, glue);
-        file.getEntityListForRegion("test").add(new LitematicaSchematic.EntityInfo(relative, glue));
-        var path = Path.of("projection-check", "roundtrip.litematic");
-        java.nio.file.Files.createDirectories(path.getParent());
-        NbtIo.writeCompressed(file.writeToNBT(), path);
-        // The full GUI loader needs a running Minecraft client for its config directory.
-        var region = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap()).getCompound("Regions").getCompound("test");
-        var savedGlue = region.getList("Entities", CompoundTag.TAG_COMPOUND).getCompound(0);
-        var savedTile = region.getList("TileEntities", CompoundTag.TAG_COMPOUND).getCompound(0);
-        if (!relative.equals(NbtUtils.readEntityPositionFromTag(savedGlue)) || !savedGlue.getBoolean(Snapshot.GLUE)
-                || !plan.equals(savedTile.getCompound(Snapshot.RESTART)))
-            throw new AssertionError("Projection lost bearing or glue");
-        System.out.println("Verified Forgematica save hooks and compressed .litematic data");
+        file.getBlockEntityMapForRegion("test").get(BlockPos.ZERO).put(Snapshot.RESTART, plan);
+        file.getEntityListForRegion("test").getFirst().nbt.putBoolean(Snapshot.GLUE, true);
+        NbtIo.writeCompressed(file.writeToNBT(), DIRECTORY.resolve("roundtrip.litematic"));
+        verifyLitematic(load("roundtrip.litematic"), true);
+    }
+
+    private static void verifyLitematic(LitematicaSchematic loaded, boolean marked) {
+        var blocks = loaded.getSubRegionContainer("test");
+        var savedTile = loaded.getBlockEntityMapForRegion("test").get(BlockPos.ZERO);
+        var entities = loaded.getEntityListForRegion("test");
+        if (!AllBlocks.WINDMILL_BEARING.has(blocks.get(0, 0, 0)) || !blocks.get(1, 0, 0).is(Blocks.STONE)
+                || savedTile == null || savedTile.getFloat("Angle") != 30
+                || savedTile.contains(Snapshot.RESTART) != marked
+                || (marked && savedTile.getCompound(Snapshot.RESTART).getInt("Count") != 9))
+            throw new AssertionError("Projection changed blocks or bearing data, marked=" + marked);
+        if (entities.size() != 1) throw new AssertionError("Missing or duplicate glue, marked=" + marked);
+        var entity = entities.getFirst();
+        if (!new Vec3(-1, -2, -1.5).equals(entity.posVec) || !"create:super_glue".equals(entity.nbt.getString("id"))
+                || !new AABB(-1, 0, -.5, 1, 1, .5).equals(SuperGlueEntity.readBoundingBox(entity.nbt))
+                || entity.nbt.contains(Snapshot.GLUE) != marked || entity.nbt.getBoolean(Snapshot.GLUE) != marked)
+            throw new AssertionError("Projection changed glue, marked=" + marked);
     }
 }

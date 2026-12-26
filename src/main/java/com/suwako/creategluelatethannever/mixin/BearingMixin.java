@@ -29,8 +29,9 @@ public abstract class BearingMixin implements BearingRestore {
     @Inject(method = "read", at = @At("RETURN"))
     private void gltn$read(CompoundTag tag, HolderLookup.Provider registries, boolean packet, CallbackInfo ci) {
         if (packet) return;
-        CompoundTag plan = tag.getCompound(Snapshot.RESTART);
-        gltn$count = running ? 0 : plan.getInt("Count");
+        gltn$count = 0;
+        if (running || !(tag.get(Snapshot.RESTART) instanceof CompoundTag plan)) return;
+        gltn$count = plan.getInt("Count");
         gltn$shape = plan.getLong("Shape");
         gltn$glue = plan.getInt("Glue");
         gltn$angle = plan.getFloat("Angle");
@@ -62,8 +63,8 @@ public abstract class BearingMixin implements BearingRestore {
         var bearing = (MechanicalBearingBlockEntity) (Object) this;
         if (gltn$age < 2 || (!isWindmill() && bearing.getSpeed() == 0)) return false;
         return candidate.assemble(level, pos) && candidate.getBlocks().size() == gltn$count
-                && Snapshot.shape(candidate) == gltn$shape
-                && ((GlueAccess) candidate).gltn$collectedGlueCount() >= gltn$glue;
+                && ((GlueAccess) candidate).gltn$collectedGlueCount() >= gltn$glue
+                && Snapshot.shape(candidate) == gltn$shape;
     }
 
     @Inject(method = "tick", at = @At("RETURN"))

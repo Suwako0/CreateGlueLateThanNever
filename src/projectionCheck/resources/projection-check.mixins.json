@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "com.suwako.creategluelatethannever.projectioncheck",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["HeadlessDirectoryMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

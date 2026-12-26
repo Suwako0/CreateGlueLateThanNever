@@ -1,6 +1,9 @@
 package com.suwako.creategluelatethannever.mixin;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
 import com.google.common.collect.ImmutableMap;
 import com.suwako.creategluelatethannever.Snapshot;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
@@ -10,11 +13,13 @@ import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.malilib.util.IntBoundingBox;
 import fi.dy.masa.malilib.util.nbt.NbtUtils;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Optional Forgematica adapter. Its normal palette, tile and entity writers handle the file format. */
@@ -24,8 +29,22 @@ public abstract class LitematicaMixin {
     @Shadow @Final private Map<String, List<EntityInfo>> entities;
     @Shadow private int totalBlocksReadFromWorld;
 
+    @ModifyArg(method = {"takeEntitiesFromWorld", "takeEntitiesFromWorldWithinChunk"}, index = 2,
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"))
+    private Predicate<Entity> gltn$filterEntities(Predicate<Entity> original) {
+        return original.and(Snapshot::keepEntity);
+    }
+
+    // The full-region entity pass replaces the list. Capture once, after the
+    // last pass that actually runs, so both blocks and glue use the same snapshot.
     @Inject(method = "takeBlocksFromWorld", at = @At("RETURN"))
     private void gltn$blocks(Level level, List<Box> boxes, SchematicSaveInfo options, CallbackInfo ci) {
+        if (!options.ignoreEntities) return;
+        for (Box box : boxes) gltn$region(level, box, null);
+    }
+
+    @Inject(method = "takeEntitiesFromWorld", at = @At("RETURN"))
+    private void gltn$entities(Level level, List<Box> boxes, BlockPos origin, CallbackInfo ci) {
         for (Box box : boxes) gltn$region(level, box, null);
     }
 
@@ -43,11 +62,12 @@ public abstract class LitematicaMixin {
         var tiles = file.getBlockEntityMapForRegion(box.getName());
         if (container == null || tiles == null) return;
         BlockPos min = BlockPos.min(box.getPos1(), box.getPos2());
-        Snapshot snapshot = chunk == null ? new Snapshot(level, box.getPos1(), box.getPos2())
-                : new Snapshot(level, box.getPos1(), box.getPos2(), AABB.of(chunk.toVanillaBox()));
+        Snapshot snapshot = new Snapshot(level, box.getPos1(), box.getPos2(),
+                chunk == null ? null : AABB.of(chunk.toVanillaBox()));
         // Block coordinates use the minimum, entities use the first selected corner.
+        var pos = new BlockPos.MutableBlockPos();
         tiles.forEach((rel, tag) -> {
-            BlockPos pos = min.offset(rel);
+            pos.setWithOffset(min, rel);
             if (chunk != null && !chunk.containsPos(pos)) return;
             int x = rel.getX(), y = rel.getY(), z = rel.getZ();
             var state = container.get(x, y, z);
@@ -65,32 +85,10 @@ public abstract class LitematicaMixin {
                 tiles.put(rel, part.nbt());
             }
         }
-        gltn$glue(snapshot, box, chunk);
-    }
-
-    @Unique
-    private void gltn$glue(Snapshot snapshot, Box box, IntBoundingBox chunk) {
         var list = entities.computeIfAbsent(box.getName(), name -> new ArrayList<>());
-        list.removeIf(e -> !e.nbt.getBoolean(Snapshot.GLUE) && Snapshot.replacedEntity(e.nbt));
         for (var glue : snapshot.entities(box.getPos1())) {
-            if (chunk != null && !chunk.containsPos(glue.blockPos.offset(box.getPos1()))) continue;
             NbtUtils.writeEntityPositionToTag(glue.pos, glue.nbt);
             list.add(new EntityInfo(glue.pos, glue.nbt));
-        }
-    }
-
-    @Inject(method = "takeEntitiesFromWorld", at = @At("RETURN"))
-    private void gltn$entities(Level level, List<Box> boxes, BlockPos origin, CallbackInfo ci) {
-        // The non-chunked path replaces the list allocated in takeBlocksFromWorld.
-        for (Box box : boxes) gltn$glue(new Snapshot(level, box.getPos1(), box.getPos2()), box, null);
-    }
-
-    @Inject(method = "takeEntitiesFromWorldWithinChunk", at = @At("RETURN"))
-    private void gltn$chunkEntities(Level level, int x, int z, ImmutableMap<String, IntBoundingBox> volumes,
-                                    ImmutableMap<String, Box> boxes, Set<UUID> saved, BlockPos origin, CallbackInfo ci) {
-        for (String name : volumes.keySet()) {
-            var list = entities.get(name);
-            if (list != null) list.removeIf(e -> !e.nbt.getBoolean(Snapshot.GLUE) && Snapshot.replacedEntity(e.nbt));
         }
     }
 }

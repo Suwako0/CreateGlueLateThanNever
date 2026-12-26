@@ -58,6 +58,7 @@ neoForge {
         projectionCheck {
             data()
             sourceSet = sourceSets.projectionCheck
+            programArguments.addAll('--mixin.config', 'projection-check.mixins.json')
             programArguments.addAll('--mod', 'creategluelatethannever', '--all', '--output', 'projection-check')
         }
         gameTestServer {
