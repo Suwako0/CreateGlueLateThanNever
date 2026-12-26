@@ -9,6 +9,7 @@
     "SchematicAndQuillMixin",
     "ContraptionMixin",
     "BearingMixin",
+    "BasinOperatingBlockEntityMixin",
     "SmartBlockEntityMixin"
   ],
   "client": ["LitematicaMixin"],

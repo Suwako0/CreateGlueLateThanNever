@@ -1,11 +1,13 @@
 package com.suwako.creategluelatethannever.mixin;
 
 import java.util.List;
+import java.util.function.Predicate;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import com.suwako.creategluelatethannever.Snapshot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.Block;
@@ -17,6 +19,7 @@ import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -24,6 +27,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class StructureTemplateMixin {
     @Shadow @Final private List<Palette> palettes;
     @Shadow @Final private List<StructureEntityInfo> entityInfoList;
+
+    @ModifyArg(method = "fillEntityList", index = 2, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"))
+    private Predicate<Entity> gltn$filterEntities(Predicate<Entity> original) {
+        return original.and(Snapshot::keepEntity);
+    }
 
     @Inject(method = "fillFromWorld", at = @At("TAIL"))
     private void gltn$capture(Level level, BlockPos start, Vec3i size, boolean includeEntities, Block ignore,
@@ -39,16 +48,14 @@ public abstract class StructureTemplateMixin {
 
         // Quill omits air entirely. A structure block normally includes it.
         if (!snapshot.movedBlocks().isEmpty()) {
-            var moving = new java.util.HashSet<BlockPos>();
-            for (var block : snapshot.movedBlocks()) moving.add(block.pos().subtract(start));
-            list.removeIf(block -> moving.contains(block.pos()));
+            var cursor = new BlockPos.MutableBlockPos();
+            list.removeIf(block -> snapshot.hasMovedBlock(cursor.setWithOffset(start, block.pos())));
             for (var block : List.copyOf(snapshot.movedBlocks())) {
                 if (ignore != null && block.state().is(ignore)) continue;
                 var state = snapshot.prepare(block.pos(), block.state(), block.nbt());
                 list.add(new StructureBlockInfo(block.pos().subtract(start), state, block.nbt()));
             }
         }
-        entityInfoList.removeIf(info -> Snapshot.replacedEntity(info.nbt));
         entityInfoList.addAll(snapshot.entities(start));
     }
 
