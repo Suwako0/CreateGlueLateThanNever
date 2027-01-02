@@ -3,6 +3,7 @@ package com.suwako.creategluelatethannever.mixin;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.function.Predicate;
 import com.google.common.collect.ImmutableMap;
 import com.suwako.creategluelatethannever.Snapshot;
@@ -28,6 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LitematicaMixin {
     @Shadow @Final private Map<String, List<EntityInfo>> entities;
     @Shadow private int totalBlocksReadFromWorld;
+    @Unique private final Map<Box, Snapshot.MovingIndex> gltn$moving = new WeakHashMap<>();
 
     @ModifyArg(method = {"takeEntitiesFromWorld", "takeEntitiesFromWorldWithinChunk"}, index = 2,
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"))
@@ -63,7 +65,9 @@ public abstract class LitematicaMixin {
         if (container == null || tiles == null) return;
         BlockPos min = BlockPos.min(box.getPos1(), box.getPos2());
         Snapshot snapshot = new Snapshot(level, box.getPos1(), box.getPos2(),
-                chunk == null ? null : AABB.of(chunk.toVanillaBox()));
+                chunk == null ? null : AABB.of(chunk.toVanillaBox()),
+                chunk == null ? null : gltn$moving.computeIfAbsent(box,
+                        key -> new Snapshot.MovingIndex(level, key.getPos1(), key.getPos2())));
         // Block coordinates use the minimum, entities use the first selected corner.
         var pos = new BlockPos.MutableBlockPos();
         tiles.forEach((rel, tag) -> {

@@ -3,12 +3,16 @@ package com.suwako.creategluelatethannever;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
+import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.kinetics.belt.BeltBlock;
+import com.simibubi.create.content.kinetics.belt.item.BeltConnectorItem;
 import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.simibubi.create.content.kinetics.press.MechanicalPressBlockEntity;
 import com.simibubi.create.content.kinetics.press.PressingBehaviour;
 import com.simibubi.create.content.schematics.SchematicAndQuillItem;
 import com.simibubi.create.content.schematics.SchematicProcessor;
+import com.simibubi.create.content.schematics.cannon.SchematicannonBlockEntity;
 import com.simibubi.create.foundation.utility.BlockHelper;
 import net.createmod.catnip.levelWrappers.SchematicLevel;
 import net.minecraft.core.BlockPos;
@@ -26,9 +30,14 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -324,5 +333,168 @@ public class StructureTests {
                 h.succeed();
             });
         });
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "igloo/top")
+    public static void cannonBelt(GameTestHelper h) throws Exception {
+        var level = h.getLevel();
+        var start = clean(h);
+        var shaft = AllBlocks.SHAFT.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+        level.setBlockAndUpdate(start, shaft);
+        level.setBlockAndUpdate(start.east(3), shaft);
+        BeltConnectorItem.createBelts(level, start, start.east(3));
+        BeltBlock.initBelt(level, start);
+        var cannonPos = start.south(6);
+        level.setBlockAndUpdate(cannonPos, AllBlocks.SCHEMATICANNON.getDefaultState());
+        var cannon = (SchematicannonBlockEntity) level.getBlockEntity(cannonPos);
+        var launch = SchematicannonBlockEntity.class.getDeclaredMethod("launchBlockOrBelt",
+                BlockPos.class, ItemStack.class, BlockState.class, BlockEntity.class);
+        launch.setAccessible(true);
+        for (int cut = 0; cut <= 1; cut++) {
+            var file = roundTrip(level, start.east(cut), new BlockPos(4 - cut, 1, 1), true);
+            var dest = start.south(2 + cut * 2).east(cut);
+            var preview = new SchematicLevel(dest, level);
+            file.placeInWorld(preview, dest, dest, new StructurePlaceSettings()
+                    .addProcessor(SchematicProcessor.INSTANCE), level.random, 2);
+            var end = dest.east(3 - cut);
+            if (cut == 0) level.setBlockAndUpdate(dest, shaft);
+            else level.setBlockAndUpdate(dest.west(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(end.east(), Blocks.STONE.defaultBlockState());
+            launch.invoke(cannon, end, ItemStack.EMPTY, preview.getBlockState(end), preview.getBlockEntity(end));
+            var shot = cannon.flyingBlocks.remove(0);
+            int ticks = 0;
+            while (!shot.update(level) && ++ticks < 200) {
+                // Advance the projectile without waiting for server ticks.
+            }
+            h.assertTrue(level.getBlockState(end.east()).is(Blocks.STONE), "belt overshot the selection");
+            if (cut == 0) {
+                for (int i = 0; i < 4; i++)
+                    h.assertTrue(AllBlocks.BELT.has(level.getBlockState(dest.east(i))), "missing printed belt");
+            } else {
+                h.assertTrue(level.getBlockState(dest.west()).is(Blocks.STONE)
+                        && AllBlocks.SHAFT.has(level.getBlockState(end)), "cut belt escaped selection");
+            }
+        }
+        h.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "igloo/top")
+    public static void movingTank(GameTestHelper h) {
+        var level = h.getLevel();
+        var motor = clean(h);
+        var base = motor.east(2);
+        level.setBlockAndUpdate(base, AllBlocks.FLUID_TANK.getDefaultState());
+        level.setBlockAndUpdate(base.above(), AllBlocks.FLUID_TANK.getDefaultState());
+        h.runAfterDelay(6, () -> {
+            var tank = (FluidTankBlockEntity) level.getBlockEntity(base);
+            h.assertTrue(tank.isController() && tank.getTotalTankSize() == 2, "source tanks did not join");
+            level.setBlockAndUpdate(motor.east(), AllBlocks.MECHANICAL_BEARING.getDefaultState()
+                    .setValue(BlockStateProperties.FACING, Direction.EAST));
+            level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(base, base.above())));
+            level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                    .setValue(BlockStateProperties.FACING, Direction.EAST));
+            h.runAfterDelay(6, () -> {
+                var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(motor.east());
+                var fluid = bearing.getMovedContraption().getContraption().getStorage().getFluids();
+                int amount = FluidTankBlockEntity.getCapacityMultiplier() + 1000;
+                h.assertTrue(fluid.fill(new FluidStack(Fluids.WATER, amount), FluidAction.EXECUTE) == amount,
+                        "failed to fill moving tank");
+                var file = roundTrip(level, base, new BlockPos(1, 2, 1), false);
+                var dest = base.south(4);
+                file.placeInWorld(level, dest, dest, new StructurePlaceSettings().setIgnoreEntities(true), level.random, 3);
+                h.runAfterDelay(6, () -> {
+                    var lower = (FluidTankBlockEntity) level.getBlockEntity(dest);
+                    var upper = (FluidTankBlockEntity) level.getBlockEntity(dest.above());
+                    h.assertTrue(lower.isController() && upper.getController().equals(dest)
+                            && lower.getTankInventory().getFluidAmount() == amount
+                            && fluid.getFluidInTank(0).getAmount() == amount, "tank connection or fluid lost");
+                    h.succeed();
+                });
+            });
+        });
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "igloo/top")
+    public static void bearingShape(GameTestHelper h) {
+        var level = h.getLevel();
+        var bearing = clean(h).offset(1, 1, 1);
+        var drive = AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP);
+        level.setBlockAndUpdate(bearing.below(), drive);
+        level.setBlockAndUpdate(bearing, AllBlocks.MECHANICAL_BEARING.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        var head = bearing.above();
+        for (var pos : java.util.List.of(head, head.east(), head.south()))
+            level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(head, head.east().south())));
+        h.runAfterDelay(5, () -> {
+            var file = roundTrip(level, bearing, new BlockPos(2, 2, 2), false);
+            var dest = bearing.east(4);
+            file.placeInWorld(level, dest, dest, new StructurePlaceSettings().setIgnoreEntities(true), level.random, 3);
+            var copy = (MechanicalBearingBlockEntity) level.getBlockEntity(dest);
+            h.assertTrue(copy.saveWithFullMetadata(level.registryAccess()).contains(Snapshot.RESTART), "no bearing plan");
+            var top = dest.above();
+            level.setBlockAndUpdate(top.south(), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(top.west(), Blocks.STONE.defaultBlockState());
+            level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(top.west(), top)));
+            level.setBlockAndUpdate(dest.below(), drive);
+            h.runAfterDelay(8, () -> {
+                h.assertTrue(!copy.isRunning(), "accepted a line in place of an L");
+                level.setBlockAndUpdate(top.east(), Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(top.south(), Blocks.STONE.defaultBlockState());
+                h.runAfterDelay(20, () -> {
+                    h.assertTrue(copy.isRunning(), "rejected the mirrored L");
+                    h.succeed();
+                });
+            });
+        });
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "igloo/top")
+    public static void legacyBearingPlan(GameTestHelper h) {
+        var level = h.getLevel();
+        var pos = clean(h).offset(2, 1, 2);
+        level.setBlockAndUpdate(pos, AllBlocks.MECHANICAL_BEARING.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(pos);
+        var head = pos.above();
+        for (int i = -1; i <= 1; i++) level.setBlockAndUpdate(head.east(i), Blocks.STONE.defaultBlockState());
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(head.west(), head.east())));
+        // 1.0.1 fingerprint for three stone blocks centred on the bearing.
+        var tag = bearing.saveWithFullMetadata(level.registryAccess());
+        var plan = new CompoundTag();
+        plan.putInt("Count", 3);
+        plan.putInt("Glue", 1);
+        plan.putLong("Shape", -4855705264241121935L);
+        tag.put(Snapshot.RESTART, plan);
+        bearing.loadWithComponents(tag, level.registryAccess());
+        level.setBlockAndUpdate(pos.below(), AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        h.runAfterDelay(8, () -> {
+            h.assertTrue(bearing.isRunning(), "could not read legacy bearing plan");
+            h.succeed();
+        });
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "igloo/top")
+    public static void distantAnchor(GameTestHelper h) {
+        var level = h.getLevel();
+        var base = clean(h).above(12);
+        var end = base.east(47);
+        level.setBlockAndUpdate(base.below(), AllBlocks.MECHANICAL_BEARING.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        for (int i = 0; i < 48; i++) level.setBlockAndUpdate(base.east(i), Blocks.STONE.defaultBlockState());
+        for (int i = 0; i < 47; i += 12)
+            level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(base.east(i), base.east(Math.min(47, i + 12)))));
+        var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(base.below());
+        bearing.assemble();
+        h.assertTrue(bearing.isRunning() && bearing.getMovedContraption().getContraption().getBlocks().size() == 48,
+                "failed to assemble long arm");
+        var corner = new BlockPos(end.getX() & ~15, end.getY(), end.getZ());
+        var last = new Snapshot(level, base.below(), end, SuperGlueEntity.span(corner.below(), end));
+        h.assertTrue(last.hasMovedBlock(end) && last.movedBlocks().size() == end.getX() - corner.getX() + 1,
+                "projection lost the far end or included another chunk");
+        bearing.getMovedContraption().discard();
+        level.setBlockAndUpdate(base.below(), Blocks.AIR.defaultBlockState());
+        h.succeed();
     }
 }

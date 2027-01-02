@@ -22,6 +22,7 @@ public abstract class BearingMixin implements BearingRestore {
     @Shadow protected float angle;
     @Unique private int gltn$count;
     @Unique private long gltn$shape;
+    @Unique private boolean gltn$legacyShape;
     @Unique private int gltn$glue;
     @Unique private float gltn$angle;
     @Unique private int gltn$age;
@@ -32,7 +33,8 @@ public abstract class BearingMixin implements BearingRestore {
         gltn$count = 0;
         if (running || !(tag.get(Snapshot.RESTART) instanceof CompoundTag plan)) return;
         gltn$count = plan.getInt("Count");
-        gltn$shape = plan.getLong("Shape");
+        gltn$legacyShape = !plan.contains("ShapeV2");
+        gltn$shape = plan.getLong(gltn$legacyShape ? "Shape" : "ShapeV2");
         gltn$glue = plan.getInt("Glue");
         gltn$angle = plan.getFloat("Angle");
         gltn$age = 0;
@@ -43,7 +45,7 @@ public abstract class BearingMixin implements BearingRestore {
         if (gltn$count <= 0 || running) return;
         CompoundTag plan = new CompoundTag();
         plan.putInt("Count", gltn$count);
-        plan.putLong("Shape", gltn$shape);
+        plan.putLong(gltn$legacyShape ? "Shape" : "ShapeV2", gltn$shape);
         plan.putInt("Glue", gltn$glue);
         plan.putFloat("Angle", gltn$angle);
         tag.put(Snapshot.RESTART, plan);
@@ -64,7 +66,7 @@ public abstract class BearingMixin implements BearingRestore {
         if (gltn$age < 2 || (!isWindmill() && bearing.getSpeed() == 0)) return false;
         return candidate.assemble(level, pos) && candidate.getBlocks().size() == gltn$count
                 && ((GlueAccess) candidate).gltn$collectedGlueCount() >= gltn$glue
-                && Snapshot.shape(candidate) == gltn$shape;
+                && Snapshot.shape(candidate, gltn$legacyShape) == gltn$shape;
     }
 
     @Inject(method = "tick", at = @At("RETURN"))
