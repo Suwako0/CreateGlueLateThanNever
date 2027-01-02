@@ -10,6 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.phys.AABB;
+import net.minecraftforge.fluids.capability.IFluidHandler;
 import net.minecraftforge.items.IItemHandler;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -22,6 +23,12 @@ public abstract class ContraptionMixin implements GlueAccess {
     @Shadow protected List<AABB> superglue;
     @Shadow private Set<SuperGlueEntity> glueToRemove;
     @Shadow protected MountedStorageManager storage;
+
+    @Override
+    public IFluidHandler gltn$tank(BlockPos localPos) {
+        var mounted = ((MountedStorageAccessor) storage).gltn$getFluidStorage().get(localPos);
+        return mounted != null && mounted.isValid() ? mounted.getFluidHandler() : null;
+    }
 
     @Override
     public IItemHandler gltn$inventory(BlockPos localPos) {
