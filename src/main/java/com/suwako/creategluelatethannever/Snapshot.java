@@ -1,5 +1,6 @@
 package com.suwako.creategluelatethannever;
 
+import java.lang.ref.WeakReference;
 import java.util.*;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllEntityTypes;
@@ -11,11 +12,13 @@ import com.simibubi.create.content.contraptions.gantry.GantryContraptionEntity;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import com.simibubi.create.content.contraptions.piston.MechanicalPistonBlock;
 import com.simibubi.create.content.contraptions.piston.PistonContraption;
+import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
@@ -27,6 +30,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureEntityInfo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.fluids.capability.templates.FluidTank;
 
 /** One selection in world coordinates. Never disassemble or modify a live contraption. */
 public final class Snapshot {
@@ -46,6 +50,24 @@ public final class Snapshot {
     }
 
     public Snapshot(Level level, BlockPos first, BlockPos last, AABB chunk) {
+        this(level, first, last, chunk, null);
+    }
+
+    // Entity queries are indexed by the section containing the anchor. Remember
+    // distant anchors for this region without retaining the world or copying NBT.
+    public static final class MovingIndex {
+        private final List<WeakReference<AbstractContraptionEntity>> candidates = new ArrayList<>();
+
+        public MovingIndex(Level level, BlockPos first, BlockPos last) {
+            var area = SuperGlueEntity.span(first, last).inflate(16);
+            for (var entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, area)) {
+                if (entity instanceof ControlledContraptionEntity || entity instanceof GantryContraptionEntity)
+                    candidates.add(new WeakReference<>(entity));
+            }
+        }
+    }
+
+    public Snapshot(Level level, BlockPos first, BlockPos last, AABB chunk, MovingIndex index) {
         this.level = level;
         this.bounds = SuperGlueEntity.span(first, last);
         this.chunk = chunk;
@@ -53,9 +75,23 @@ public final class Snapshot {
         AABB scanArea = (chunk == null ? bounds : chunk).inflate(16);
         for (SuperGlueEntity entity : level.getEntitiesOfClass(SuperGlueEntity.class, scanArea))
             clip(entity.getBoundingBox());
-        for (AbstractContraptionEntity entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, scanArea)) {
-            if (entity instanceof ControlledContraptionEntity || entity instanceof GantryContraptionEntity)
-                capture(entity);
+        if (chunk == null) {
+            for (var entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, scanArea))
+                if (entity instanceof ControlledContraptionEntity || entity instanceof GantryContraptionEntity)
+                    capture(entity);
+        } else {
+            if (index == null) index = new MovingIndex(level, first, last);
+            // Keep the local query for chunks loaded after the save began.
+            var nearby = new LinkedHashSet<>(level.getEntitiesOfClass(AbstractContraptionEntity.class, scanArea));
+            var target = chunk.inflate(1); // include the bearing behind the anchor
+            for (var ref : index.candidates) {
+                var entity = ref.get();
+                if (entity != null && entity.isAlive() && target.intersects(entity.getBoundingBox()))
+                    nearby.add(entity);
+            }
+            for (var entity : nearby)
+                if (entity instanceof ControlledContraptionEntity || entity instanceof GantryContraptionEntity)
+                    capture(entity);
         }
         if (chunk != null) blocks.values().removeIf(Objects::isNull);
     }
@@ -99,7 +135,10 @@ public final class Snapshot {
                 continue;
             }
             CompoundTag tag = part.nbt() == null ? null : part.nbt().copy();
-            if (tag != null && !level.isClientSide) copyStorage(contraption, part, tag);
+            if (tag != null) {
+                if (AllBlocks.FLUID_TANK.has(part.state())) copyTank(contraption, part.pos(), tag);
+                else if (!level.isClientSide) copyStorage(contraption, part, tag);
+            }
             blocks.put(pos, new StructureBlockInfo(pos, part.state(), tag));
         }
         for (AABB box : ((GlueAccess) contraption).gltn$glue()) clip(box.move(anchor));
@@ -120,23 +159,69 @@ public final class Snapshot {
         ContainerHelper.saveAllItems(tag, items);
     }
 
-    // Independent of iteration order, horizontal rotation, and mirror. Include
-    // block identity as well as position so a neighbouring structure of equal
-    // size cannot normally stand in for the missing parts.
-    public static long shape(Contraption contraption) {
-        long total = 0;
+    // Mounted controllers use local coordinates. Split the current fluid across
+    // individual blocks so a cropped or rotated copy can form its own multiblock.
+    private void copyTank(Contraption contraption, BlockPos local, CompoundTag tag) {
+        BlockPos controller = tag.contains("Controller")
+                ? NbtUtils.readBlockPos(tag.getCompound("Controller")) : local;
+        var root = contraption.getBlocks().get(controller);
+        var source = root == null ? null : root.nbt();
+        int width = source == null ? 1 : Math.max(1, source.getInt("Size"));
+        BlockPos offset = local.subtract(controller);
+        int index = (offset.getY() * width + offset.getZ()) * width + offset.getX();
+        int capacity = FluidTankBlockEntity.getCapacityMultiplier();
+        var storage = contraption.getStorage().getFluids().storages.get(controller);
+        var cell = new FluidTank(capacity);
+        if (storage != null && index >= 0) {
+            var stack = storage.getFluidInTank(0).copy();
+            long remaining = stack.getAmount() - (long) index * capacity;
+            if (remaining > 0) {
+                stack.setAmount((int) Math.min(capacity, remaining));
+                cell.setFluid(stack);
+            }
+        }
+        tag.remove("Controller");
+        // Use Create's moved-block marker. Placement can eagerly join a neighbour
+        // before its tag loads. Reset every cell first, then reconnect on the next tick.
+        tag.put("LastKnownPos", NbtUtils.writeBlockPos(BlockPos.ZERO.below(Integer.MAX_VALUE)));
+        tag.remove("Uninitialized");
+        tag.putInt("Size", 1);
+        tag.putInt("Height", 1);
+        if (source != null) tag.putBoolean("Window", source.getBoolean("Window"));
+        tag.put("TankContent", cell.writeToNBT(new CompoundTag()));
+    }
+
+    // Apply the same horizontal symmetry to every block. Folding each point
+    // independently would, for example, turn an L and a straight line into a match.
+    public static long shape(Contraption contraption, boolean legacy) {
+        long[] totals = new long[legacy ? 1 : 8];
         var ids = new IdentityHashMap<Block, Integer>();
         for (var part : contraption.getBlocks().values()) {
             BlockPos p = part.pos();
-            int x = Math.abs(p.getX()), z = Math.abs(p.getZ());
-            long key = BlockPos.asLong(Math.min(x, z), p.getY(), Math.max(x, z));
-            key ^= ids.computeIfAbsent(part.state().getBlock(),
+            long id = ids.computeIfAbsent(part.state().getBlock(),
                     block -> BuiltInRegistries.BLOCK.getKey(block).toString().hashCode());
-            key = (key ^ (key >>> 30)) * 0xbf58476d1ce4e5b9L;
-            key = (key ^ (key >>> 27)) * 0x94d049bb133111ebL;
-            total += key ^ (key >>> 31);
+            if (legacy) {
+                // Only pre-1.0.2 plans have no whole-structure fingerprint.
+                int x = Math.abs(p.getX()), z = Math.abs(p.getZ());
+                totals[0] += mixBlock(BlockPos.asLong(Math.min(x, z), p.getY(), Math.max(x, z)) ^ id);
+                continue;
+            }
+            for (int i = 0; i < totals.length; i++) {
+                int x = (i & 1) == 0 ? p.getX() : p.getZ();
+                int z = (i & 1) == 0 ? p.getZ() : p.getX();
+                long key = BlockPos.asLong((i & 2) == 0 ? x : -x, p.getY(), (i & 4) == 0 ? z : -z);
+                totals[i] += mixBlock(key ^ id);
+            }
         }
-        return total;
+        long canonical = totals[0];
+        for (long total : totals) canonical = Math.min(canonical, total);
+        return canonical;
+    }
+
+    private static long mixBlock(long key) {
+        key = (key ^ (key >>> 30)) * 0xbf58476d1ce4e5b9L;
+        key = (key ^ (key >>> 27)) * 0x94d049bb133111ebL;
+        return key ^ (key >>> 31);
     }
 
     // Exclude only the exact entity types that we replace, before the normal
@@ -183,7 +268,7 @@ public final class Snapshot {
             if (bearing != null && tag.getBoolean("Running")) {
                 CompoundTag start = new CompoundTag();
                 start.putInt("Count", bearing.getBlocks().size());
-                start.putLong("Shape", shape(bearing));
+                start.putLong("ShapeV2", shape(bearing, false));
                 start.putInt("Glue", new HashSet<>(((GlueAccess) bearing).gltn$glue()).size());
                 start.putFloat("Angle", tag.getFloat("Angle"));
                 tag.put(RESTART, start);
